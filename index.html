@@ -765,7 +765,30 @@
             osc.start(now);
             osc.stop(now + 0.06);
         }
-        playFootstep() {
+        playStep3D(pan, vol) {
+            if (!this.ctx || vol < 0.002) return;
+            const c = this.ctx, n = Math.floor(c.sampleRate * 0.09), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+            for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+            const s = c.createBufferSource(); s.buffer = b;
+            const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500 + Math.random() * 350;
+            const g = c.createGain(); g.gain.value = vol;
+            s.connect(f); f.connect(g);
+            if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(c.destination); } else g.connect(c.destination);
+            s.start();
+        }
+        playHorror() {
+            if (!this.ctx) return;
+            const c = this.ctx, t = c.currentTime, o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain(), lp = c.createBiquadFilter();
+            const f = 45 + Math.random() * 30;
+            o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 0.7, t + 4);
+            o2.type = 'sine'; o2.frequency.value = f * 1.51;
+            lp.type = 'lowpass'; lp.frequency.value = 180;
+            g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.06, t + 1.8); g.gain.linearRampToValueAtTime(0, t + 4);
+            o.connect(lp); o2.connect(lp); lp.connect(g); g.connect(c.destination);
+            o.start(t); o2.start(t); o.stop(t + 4.1); o2.stop(t + 4.1);
+        }
+        playFootstep() { this.playStep3D(0, 0.2); }
+        playFootstepOld() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
             const osc = this.ctx.createOscillator();
@@ -1009,7 +1032,7 @@
             pellets: 1,
             maxRange: 62,
             auto: true,
-            adsFov: 48,
+            adsFov: 30,
             recoil: 0.018,
             reticleType: 'ar'
         },
@@ -1543,19 +1566,7 @@
             hemiIntensity: 0.6,
             stars: true
         },
-        {
-            name: 'Starlit Aurora',
-            bg: 0x090d16,
-            fogColor: 0x0f172a,
-            fogDensity: 0.009,
-            sunColor: 0x5eead4,
-            sunIntensity: 0.65,
-            sunPos: [-45, 85, 65],
-            hemiSky: 0x115e59,
-            hemiGround: 0x090d16,
-            hemiIntensity: 0.45,
-            stars: true
-        }
+        { name: 'Haunted Night', bg: 0x010208, fogColor: 0x03050a, fogDensity: 0.028, sunColor: 0x7a8fc4, sunIntensity: 0.06, sunPos: [-60, 90, -40], hemiSky: 0x0b1226, hemiGround: 0x020203, hemiIntensity: 0.09, stars: true }
     ];
 
     // -------------------------------------------------------------------------
@@ -1808,13 +1819,14 @@
             this.sunLight.castShadow = true;
             this.sunLight.shadow.camera.near = 10;
             this.sunLight.shadow.camera.far = 310;
-            const d = 128;
+            const d = 62;
             this.sunLight.shadow.camera.left = -d;
             this.sunLight.shadow.camera.right = d;
             this.sunLight.shadow.camera.top = d;
             this.sunLight.shadow.camera.bottom = -d;
             this.scene.add(this.sunLight);
 
+            this.initExtras();
             this.applyGraphicsPreset(1);
             this.createStarfield();
 
@@ -1846,7 +1858,7 @@
 
             // Build Rolling Terrain, Fields, 11 Houses, 4 Watchtowers w/ Movable Ladders & 105 Trees
             this.buildWorld();
-            this.applySkyTheme(0);
+            this.applySkyTheme(SKY_THEMES.length - 1);
 
             // Player Setup
             this.initPlayer();
@@ -1897,7 +1909,7 @@
             const p = GFX_PRESETS[this.gfxIndex];
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, p.pixelRatio));
             this.renderer.shadowMap.enabled = p.shadows;
-            this.sunLight.castShadow = p.shadows;
+            this.sunLight.castShadow = p.shadows && !this.isNight;
             if (this.sunLight.shadow.mapSize.width !== p.shadowMapSize) {
                 this.sunLight.shadow.mapSize.width = p.shadowMapSize;
                 this.sunLight.shadow.mapSize.height = p.shadowMapSize;
@@ -1942,6 +1954,14 @@
             this.hemiLight.groundColor.setHex(t.hemiGround);
             this.hemiLight.intensity = t.hemiIntensity;
             this.starfield.visible = t.stars;
+            this.isNight = t.name === 'Haunted Night';
+            this._sunOff = new THREE.Vector3(...t.sunPos);
+            this.scene.add(this.sunLight.target);
+            this.starfield.material.fog = false;
+            this.sunLight.castShadow = GFX_PRESETS[this.gfxIndex].shadows && !this.isNight;
+            this.torchOn = this.isNight;
+            if (this.nightVig) this.nightVig.style.opacity = this.isNight ? 1 : 0;
+            if (this.isNight && this.torch) this.showPickupToast('Night mode - F toggles torch');
 
             document.getElementById('hud-sky-label').textContent = t.name;
             document.getElementById('menu-sky-btn').textContent = t.name;
@@ -2024,7 +2044,7 @@
             towerCoords.forEach(t => this.flatPads.push({ x: t.x, z: t.z, rx: 7.0, rz: 7.0 }));
 
             // Rolling Subdivided Meadow Ground Mesh
-            const groundGeo = new THREE.PlaneGeometry(260, 260, 72, 72);
+            const groundGeo = new THREE.PlaneGeometry(260, 260, 130, 130);
             groundGeo.rotateX(-Math.PI / 2);
             const posAttr = groundGeo.attributes.position;
             for (let i = 0; i < posAttr.count; i++) {
@@ -2074,6 +2094,8 @@
 
             // 105 Multi-Species Trees (Pine, Broadleaf Oak, Autumn Maple, Silver Birch)
             this.buildForest();
+            this.buildHidingSpots();
+            this.collectLOD();
 
             // Sculpted 3D Collectibles (Medkits, Armor Plate Carriers, Ammo Crates)
             this.spawnCollectibles();
@@ -2681,6 +2703,16 @@
             // Muzzle flash light
             this.muzzleLight = new THREE.PointLight(0xffb703, 0, 9);
             this.camera.add(this.muzzleLight);
+            const fc = document.createElement('canvas'); fc.width = fc.height = 64;
+            const fx = fc.getContext('2d'), fg = fx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            fg.addColorStop(0, 'rgba(255,255,230,1)'); fg.addColorStop(0.3, 'rgba(255,190,70,.8)'); fg.addColorStop(1, 'rgba(255,120,0,0)');
+            fx.fillStyle = fg; fx.fillRect(0, 0, 64, 64);
+            this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(fc), transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, fog: false }));
+            this.flash.position.set(0.24, -0.2, -1.05); this.flash.visible = false; this.flash.renderOrder = 10;
+            this.camera.add(this.flash);
+            this.torch = new THREE.SpotLight(0xffe7b0, 0, 58, 0.5, 0.55, 1.4);
+            this.torch.position.set(0.2, -0.12, 0); this.torch.target.position.set(0, -0.3, -10);
+            this.camera.add(this.torch, this.torch.target);
 
             // Third-person articulated human character model
             this.tpAvatar = createHumanoid(charCfg, 0, false);
@@ -2870,6 +2902,7 @@
             this.player.recoilPitch += w.recoil * charCfg.recoilMult;
             this.fpWeaponMesh.position.z += 0.055;
             this.muzzleLight.intensity = 3.2;
+            this.flashT = 0.05; this.flash.scale.setScalar(0.7 + Math.random() * 0.7); this.flash.rotation.z = Math.random() * 6.28;
             this.sound.playGunshot(wIdx, 0.32);
 
             // Forward aim ray from camera
@@ -2950,6 +2983,7 @@
 
                 const tracerEnd = origin.clone().addScaledVector(dir, closestEnemyDist);
                 this.spawnTracer(origin.clone().addScaledVector(dir, 0.8), tracerEnd, 0xfbbf24);
+                if (!closestEnemy && worldHits.length > 0) this.spawnSpark(tracerEnd);
 
                 if (closestEnemy) {
                     hitAny = true;
@@ -2998,16 +3032,14 @@
 
         spawnTracer(start, end, colorHex) {
             const maxT = GFX_PRESETS[this.gfxIndex].maxTracers;
-            while (this.tracers.length >= maxT) {
-                const old = this.tracers.shift();
-                this.scene.remove(old.line);
-                old.line.geometry.dispose();
-            }
-            const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-            const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
-            const line = new THREE.Line(geo, mat);
-            this.scene.add(line);
-            this.tracers.push({ line, life: 0.08 });
+            while (this.tracers.length >= maxT) this.scene.remove(this.tracers.shift().m);
+            const dir = end.clone().sub(start), len = dir.length();
+            if (len < 0.5) return;
+            dir.divideScalar(len);
+            const mat = this._trMat[colorHex] || (this._trMat[colorHex] = new THREE.MeshBasicMaterial({ color: colorHex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+            const m = new THREE.Mesh(this._trGeo, mat);
+            m.quaternion.setFromUnitVectors(this._up, dir); m.position.copy(start); this.scene.add(m);
+            this.tracers.push({ m, a: start.clone(), dir, len, d: 0, sp: colorHex === 0xf43f5e ? 160 : 320 });
         }
 
         // ---------------------------------------------------------------------
@@ -3148,6 +3180,12 @@
                 bot.humanoid.root.position.copy(bot.pos);
                 bot.humanoid.root.rotation.y = bot.yaw;
                 bot.humanoid.animate(actualSpeed, dt, 0, false);
+                bot.stepT = (bot.stepT || 0) - dt * actualSpeed;
+                if (bot.stepT <= 0 && actualSpeed > 0.3) {
+                    bot.stepT = 1.6;
+                    const pl = this.player, sx = bot.pos.x - pl.pos.x, sz = bot.pos.z - pl.pos.z, sd = Math.hypot(sx, sz) || 1;
+                    this.sound.playStep3D(Math.max(-1, Math.min(1, (sx * Math.cos(pl.yaw) - sz * Math.sin(pl.yaw)) / sd)), Math.max(0, 1 - sd / 42) * 0.22);
+                }
 
                 // Bot firing within its gun's constricted maxRange
                 bot.fireCooldown -= dt;
@@ -3174,14 +3212,14 @@
                         this.spawnTracer(botOrigin, endPt, 0xf43f5e);
 
                         if (!this.zenMode && Math.random() < 0.36) {
-                            this.damagePlayer(Math.round(w.damage * 0.38));
+                            this.damagePlayer(Math.round(w.damage * 0.38), bot.pos);
                         }
                     }
                 }
             }
         }
 
-        damagePlayer(dmg) {
+        damagePlayer(dmg, src) {
             if (this.isGameOver || this.zenMode) return;
             const absorbed = Math.min(this.player.armor, Math.ceil(dmg * 0.6));
             this.player.armor -= absorbed;
@@ -3189,6 +3227,7 @@
 
             const vig = document.getElementById('damage-vignette');
             vig.style.opacity = '1';
+            if (src) this.showHitDir(src);
             clearTimeout(this._vigTimer);
             this._vigTimer = setTimeout(() => { vig.style.opacity = '0'; }, 220);
 
@@ -3215,33 +3254,146 @@
         }
 
         resolveHorizontalCollision(nx, nz, currentY, radius) {
-            let x = Math.max(-115, Math.min(115, nx));
-            let z = Math.max(-115, Math.min(115, nz));
-            const footStepClearance = currentY + 0.42;
-            const headTop = currentY + 1.75;
-
-            for (const c of this.colliders) {
-                if (!c.active) continue;
-                if (headTop <= c.minY || footStepClearance >= c.maxY) continue;
-
-                const closestX = Math.max(c.minX, Math.min(x, c.maxX));
-                const closestZ = Math.max(c.minZ, Math.min(z, c.maxZ));
-                const dx = x - closestX;
-                const dz = z - closestZ;
-                const distSq = dx * dx + dz * dz;
-
-                if (distSq < radius * radius) {
-                    const dist = Math.sqrt(distSq);
-                    if (dist > 0.0001) {
-                        const overlap = radius - dist;
-                        x += (dx / dist) * overlap;
-                        z += (dz / dist) * overlap;
-                    } else {
-                        x += radius;
+            let x = Math.max(-115, Math.min(115, nx)), z = Math.max(-115, Math.min(115, nz));
+            const lo = currentY + 0.42, hi = currentY + 1.75;
+            for (let it = 0; it < 2; it++) {
+                for (const c of this.colliders) {
+                    if (!c.active || hi <= c.minY || lo >= c.maxY) continue;
+                    if (x < c.minX - radius || x > c.maxX + radius || z < c.minZ - radius || z > c.maxZ + radius) continue;
+                    const dx = x - Math.max(c.minX, Math.min(x, c.maxX)), dz = z - Math.max(c.minZ, Math.min(z, c.maxZ)), dSq = dx * dx + dz * dz;
+                    if (dSq >= radius * radius) continue;
+                    if (dSq > 1e-8) { const d = Math.sqrt(dSq), o = (radius - d) / d; x += dx * o; z += dz * o; }
+                    else {
+                        const l = x - c.minX, r = c.maxX - x, t = z - c.minZ, b = c.maxZ - z, m = Math.min(l, r, t, b);
+                        if (m === l) x = c.minX - radius; else if (m === r) x = c.maxX + radius; else if (m === t) z = c.minZ - radius; else z = c.maxZ + radius;
                     }
                 }
             }
             return { x, z };
+        }
+
+        initExtras() {
+            const css = document.createElement('style');
+            css.textContent = '#ar-scope{position:fixed;inset:0;display:none;pointer-events:none;z-index:25;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 26%,rgba(0,0,0,.94) 28.5%)}#ar-scope::before{content:"";position:absolute;left:50%;top:50%;width:46vmin;height:46vmin;transform:translate(-50%,-50%);background:linear-gradient(#ff2a2a,#ff2a2a) center/1px 100% no-repeat,linear-gradient(#ff2a2a,#ff2a2a) center/100% 1px no-repeat;opacity:.55}#ar-scope::after{content:"";position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 10px 3px #ff2a2a}#night-vig{position:fixed;inset:0;pointer-events:none;z-index:15;opacity:0;transition:opacity 1s;background:radial-gradient(ellipse at center,transparent 30%,rgba(0,0,0,.8) 100%)}';
+            document.head.appendChild(css);
+            document.body.insertAdjacentHTML('beforeend', '<div id="ar-scope"></div><div id="night-vig"></div>');
+            this.arScopeEl = document.getElementById('ar-scope');
+            this.nightVig = document.getElementById('night-vig');
+            this._up = new THREE.Vector3(0, 1, 0);
+            this._trGeo = new THREE.CylinderGeometry(0.014, 0.014, 1.8, 4);
+            this._trMat = {};
+            this.sparks = []; this._sparkPool = []; this.prints = []; this.lodList = [];
+            this._dimAt = 8; this._dimUntil = 0; this._t = 0; this.flashT = 0; this.torchOn = false; this.isNight = false;
+            const sg = new THREE.SphereGeometry(0.07, 6, 6);
+            const sm = new THREE.MeshBasicMaterial({ color: 0xffd27a, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false });
+            for (let i = 0; i < 14; i++) this._sparkPool.push(new THREE.Mesh(sg, sm));
+        }
+
+        spawnSpark(pt) {
+            const m = this._sparkPool.pop();
+            if (!m) return;
+            m.position.copy(pt); m.scale.setScalar(1); this.scene.add(m);
+            this.sparks.push({ m, l: 0.16 });
+        }
+
+        addFootprint() {
+            const p = this.player;
+            this._fpI = ((this._fpI || 0) + 1) % 24;
+            let m = this.prints[this._fpI];
+            if (!m) {
+                m = new THREE.Mesh(this._fpGeo || (this._fpGeo = new THREE.PlaneGeometry(0.17, 0.36)),
+                    new THREE.MeshStandardMaterial({ color: 0x120c06, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+                m.rotation.order = 'YXZ'; this.scene.add(m); this.prints[this._fpI] = m;
+            }
+            const side = (this._fpI % 2 ? 1 : -1) * 0.16;
+            m.position.set(p.pos.x + Math.cos(p.yaw) * side, p.pos.y + 0.035, p.pos.z - Math.sin(p.yaw) * side);
+            m.rotation.set(-Math.PI / 2, p.yaw, 0); m.visible = true; m.userData.l = 8;
+        }
+
+        showHitDir(src) {
+            const p = this.player, dx = src.x - p.pos.x, dz = src.z - p.pos.z;
+            const ang = Math.atan2(dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw), -dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw));
+            const el = document.createElement('div');
+            el.style.cssText = 'position:fixed;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:40;opacity:1;transition:opacity 1.1s;transform:rotate(' + ang + 'rad)';
+            el.innerHTML = '<div style="position:absolute;left:-80px;top:-210px;width:160px;height:46px;border-radius:50% 50% 0 0/100% 100% 0 0;background:radial-gradient(ellipse at 50% 0,rgba(235,20,20,.95),rgba(235,20,20,0) 72%)"></div>';
+            document.body.appendChild(el);
+            requestAnimationFrame(() => requestAnimationFrame(() => { el.style.opacity = '0'; }));
+            setTimeout(() => el.remove(), 1200);
+        }
+
+        collectLOD() {
+            const b = new THREE.Box3(), c = new THREE.Vector3(), s = new THREE.Vector3();
+            for (const o of this.scene.children) {
+                if (!(o.isGroup || o.isMesh) || o.isInstancedMesh) continue;
+                b.setFromObject(o); b.getSize(s);
+                if (Math.max(s.x, s.z) > 30 || s.y > 60) continue;
+                b.getCenter(c);
+                o.traverse(m => { if (m.isMesh) m.userData.cs = m.castShadow; });
+                this.lodList.push({ o, x: c.x, z: c.z, sh: true });
+            }
+        }
+
+        buildHidingSpots() {
+            let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+            const conc = new THREE.MeshStandardMaterial({ map: TextureFactory.concrete(), roughness: 0.9 });
+            const wood = new THREE.MeshStandardMaterial({ map: TextureFactory.crate(), roughness: 0.8 });
+            const rock = new THREE.MeshStandardMaterial({ color: 0x4b4f55, roughness: 1, flatShading: true });
+            const hay = new THREE.MeshStandardMaterial({ color: 0xa88b3d, roughness: 1 });
+            const put = (mesh, x, y, z, w, h, d) => {
+                mesh.position.set(x, y, z); mesh.castShadow = mesh.receiveShadow = true;
+                this.scene.add(mesh); this.shootableMeshes.push(mesh); this.addBoxCollider(x, y, z, w, h, d);
+            };
+            const box = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            let placed = 0;
+            for (let tries = 0; tries < 500 && placed < 56; tries++) {
+                const x = (rnd() - 0.5) * 210, z = (rnd() - 0.5) * 210;
+                if (Math.hypot(x, z) < 13) continue;
+                if (this.colliders.some(c => x > c.minX - 3 && x < c.maxX + 3 && z > c.minZ - 3 && z < c.maxZ + 3)) continue;
+                const gy = this.getTerrainHeight(x, z), k = placed % 4, sw = rnd() < 0.5;
+                if (k === 0) { const w = sw ? 0.7 : 4.4, d = sw ? 4.4 : 0.7; put(box(w, 1.5, d, conc), x, gy + 0.75, z, w, 1.5, d); }
+                else if (k === 1) { put(box(1.3, 1.3, 1.3, wood), x, gy + 0.65, z, 1.3, 1.3, 1.3); put(box(1.3, 1.3, 1.3, wood), x + 1.4, gy + 0.65, z, 1.3, 1.3, 1.3); }
+                else if (k === 2) { const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.5, 0), rock); r.scale.set(1.3, 1, 1.1); r.rotation.y = rnd() * 6; put(r, x, gy + 0.8, z, 2.6, 1.8, 2.2); }
+                else { put(box(1.7, 1.2, 1.1, hay), x, gy + 0.6, z, 1.7, 1.2, 1.1); put(box(1.7, 1.2, 1.1, hay), x + 1.8, gy + 0.6, z, 1.7, 1.2, 1.1); }
+                placed++;
+            }
+        }
+
+        updateExtras(dt) {
+            const p = this.player, t = (this._t += dt);
+            let f = 1;
+            if (this.isNight) {
+                f = 0.94 + Math.sin(t * 23) * 0.03 + Math.sin(t * 7.3) * 0.03;
+                if (t > this._dimAt) { this._dimUntil = t + 0.25 + Math.random() * 0.3; this._dimAt = t + 9 + Math.random() * 14; }
+                if (t < this._dimUntil) f *= 0.1 + 0.4 * Math.random();
+                this._hAt = (this._hAt === undefined ? 4 : this._hAt) - dt;
+                if (this._hAt <= 0) { this._hAt = 10 + Math.random() * 14; this.sound.playHorror(); }
+            }
+            this.torch.intensity = this.torchOn ? 2.8 * f : 0;
+            if (this.flashT > 0) { this.flashT -= dt; this.flash.visible = this.flashT > 0 && this.cameraMode === '1P' && !this.isADS; }
+            for (let i = this.sparks.length - 1; i >= 0; i--) {
+                const s = this.sparks[i]; s.l -= dt; s.m.scale.setScalar(1 + (0.16 - s.l) * 12);
+                if (s.l <= 0) { this.scene.remove(s.m); this._sparkPool.push(s.m); this.sparks.splice(i, 1); }
+            }
+            this.prints.forEach(m => {
+                if (m.userData.l > 0) { m.userData.l -= dt; m.material.opacity = Math.max(0, m.userData.l / 8) * 0.55; if (m.userData.l <= 0) m.visible = false; }
+            });
+            // Shadow frustum follows the player: sharp shadows nearby, none far away
+            if (this._sunOff && !this.isNight) {
+                this.sunLight.target.position.set(p.pos.x, 0, p.pos.z);
+                this.sunLight.position.set(p.pos.x + this._sunOff.x, this._sunOff.y, p.pos.z + this._sunOff.z);
+                this.sunLight.target.updateMatrixWorld();
+            }
+            // Distance LOD: hide far objects, drop shadows on mid-range ones
+            this._lodT = (this._lodT || 0) - dt;
+            if (this._lodT <= 0) {
+                this._lodT = 0.25;
+                const far = this.isNight ? 72 : 125, near = this.isNight ? 40 : 60;
+                for (const it of this.lodList) {
+                    const d = Math.hypot(it.x - p.pos.x, it.z - p.pos.z), vis = d < far, sh = d < near;
+                    if (it.o.visible !== vis) it.o.visible = vis;
+                    if (it.sh !== sh) { it.sh = sh; it.o.traverse(m => { if (m.isMesh) m.castShadow = sh && !!m.userData.cs; }); }
+                }
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -3405,6 +3557,7 @@
                 if (this.footstepTimer <= 0) {
                     this.footstepTimer = 0.42;
                     this.sound.playFootstep();
+                    this.addFootprint();
                 }
             }
 
@@ -3455,6 +3608,11 @@
 
             // Sniper Scope Overlay
             const scopeEl = document.getElementById('sniper-scope');
+            const scoped = this.isADS && (p.currentWeapon === 1 || p.currentWeapon === 3);
+            this.arScopeEl.style.display = (this.isADS && p.currentWeapon === 1) ? 'block' : 'none';
+            document.getElementById('crosshair').style.opacity = scoped ? 0 : 1;
+            if (this._sy === undefined || !p.isGrounded || Math.abs(p.pos.y - this._sy) > 1.2) this._sy = p.pos.y;
+            else this._sy += (p.pos.y - this._sy) * Math.min(1, dt * 9);
             if (this.isADS && p.currentWeapon === 3) {
                 scopeEl.style.display = 'block';
                 this.fpWeaponRig.visible = false;
@@ -3463,12 +3621,12 @@
                 document.getElementById('scope-range-readout').textContent = hits.length > 0 ? hits[0].distance.toFixed(0) : '125+';
             } else {
                 scopeEl.style.display = 'none';
-                this.fpWeaponRig.visible = (this.cameraMode === '1P');
+                this.fpWeaponRig.visible = (this.cameraMode === '1P') && !scoped;
             }
 
-            if (this.cameraMode === '1P') {
+            if (this.cameraMode === '1P' || scoped) {
                 this.tpAvatar.root.visible = false;
-                this.camera.position.set(p.pos.x, p.pos.y + p.eyeHeight, p.pos.z);
+                this.camera.position.set(p.pos.x, this._sy + p.eyeHeight, p.pos.z);
                 const euler = new THREE.Euler(p.pitch + p.recoilPitch, p.yaw, 0, 'YXZ');
                 this.camera.quaternion.setFromEuler(euler);
 
@@ -3487,7 +3645,7 @@
 
                 const pivot = new THREE.Vector3(
                     p.pos.x + Math.cos(p.yaw) * shoulderOffset,
-                    p.pos.y + p.eyeHeight + 0.18,
+                    this._sy + p.eyeHeight + 0.18,
                     p.pos.z - Math.sin(p.yaw) * shoulderOffset
                 );
 
@@ -3615,14 +3773,9 @@
 
             // Bullet Tracers
             for (let i = this.tracers.length - 1; i >= 0; i--) {
-                const tr = this.tracers[i];
-                tr.life -= dt;
-                tr.line.material.opacity = Math.max(0, tr.life / 0.08);
-                if (tr.life <= 0) {
-                    this.scene.remove(tr.line);
-                    tr.line.geometry.dispose();
-                    this.tracers.splice(i, 1);
-                }
+                const t = this.tracers[i]; t.d += dt * t.sp;
+                if (t.d >= t.len) { this.scene.remove(t.m); this.tracers.splice(i, 1); continue; }
+                t.m.position.copy(t.a).addScaledVector(t.dir, Math.max(0, t.d - 0.9));
             }
 
             // Spent Magazines on Ground
@@ -4008,6 +4161,7 @@
                 else if (e.code === 'KeyT') this.toggleAimAssist();
                 else if (e.code === 'KeyG') this.applyGraphicsPreset(this.gfxIndex + 1);
                 else if (e.code === 'KeyN') this.toggleZenMode();
+                else if (e.code === 'KeyF') { this.torchOn = !this.torchOn; this.showPickupToast(this.torchOn ? 'Torch ON' : 'Torch OFF'); }
             });
 
             window.addEventListener('keyup', (e) => {
@@ -4110,6 +4264,7 @@
                     this.updateReload(dt);
                     this.updateEnemies(dt);
                     this.updateEnvironmentAndParticles(dt);
+                    this.updateExtras(dt);
                     this.accumulator -= this.fixedStep;
                 }
                 this.updateHUD();
